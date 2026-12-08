@@ -1,5 +1,5 @@
 DOCKER ?= /Applications/Docker.app/Contents/Resources/bin/docker
-COMPOSE = $(DOCKER) compose -p ledger-pulse
+COMPOSE = $(DOCKER) compose -p zerosheet
 
 .PHONY: up down logs lint typecheck test benchmark tf-validate
 

@@ -79,7 +79,14 @@ async def run_worker() -> None:
                         message_id=msg.message_id,
                     )
             except Exception as exc:
-                logger.error("fraud_loop_error", error=str(exc))
+                if "NOGROUP" in str(exc):
+                    logger.warning("fraud_group_missing_recreating", group=FRAUD_CONSUMER_GROUP)
+                    with contextlib.suppress(Exception):
+                        await event_bus.ensure_group(
+                            settings.event_stream_name, FRAUD_CONSUMER_GROUP
+                        )
+                else:
+                    logger.error("fraud_loop_error", error=str(exc))
                 await asyncio.sleep(1.0)
 
     async def sla_loop() -> None:

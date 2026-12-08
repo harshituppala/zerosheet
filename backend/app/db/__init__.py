@@ -1,1 +1,1 @@
-"""Database layer for LedgerPulse."""
+"""Database layer for ZeroSheet."""

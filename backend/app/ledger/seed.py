@@ -123,7 +123,7 @@ async def seed_initial_ledger(session: AsyncSession) -> dict[str, Account]:
     for spec in SEED_ACCOUNTS:
         if spec.code not in by_code:
             account = Account(
-                id=uuid.uuid5(uuid.NAMESPACE_URL, f"ledgerpulse:{spec.code}"),
+                id=uuid.uuid5(uuid.NAMESPACE_URL, f"zerosheet:{spec.code}"),
                 code=spec.code,
                 name=spec.name,
                 account_type=str(spec.account_type),

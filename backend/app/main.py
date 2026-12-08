@@ -130,7 +130,7 @@ def create_app(
             logger.info("api_stopped")
 
     application = FastAPI(
-        title="LedgerPulse API",
+        title="ZeroSheet Double Entry Ledger",
         version="1.0.0",
         lifespan=lifespan,
     )

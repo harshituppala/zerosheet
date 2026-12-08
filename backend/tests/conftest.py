@@ -19,7 +19,7 @@ from app.main import create_app
 def _test_database_url() -> str:
     return os.environ.get(
         "DATABASE_URL",
-        "postgresql+asyncpg://ledgerpulse:ledgerpulse@postgres:5432/ledgerpulse",
+        "postgresql+asyncpg://zerosheet:zerosheet_dev@postgres:5432/zerosheet",
     )
 
 

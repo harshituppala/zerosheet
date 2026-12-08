@@ -18,7 +18,7 @@ resource "aws_ecs_cluster" "main" {
 
 resource "aws_security_group" "alb" {
   name        = "${var.name_prefix}-alb-sg"
-  description = "Allow inbound HTTP/HTTPS traffic to the LedgerPulse ALB."
+  description = "Allow inbound HTTP/HTTPS traffic to the ZeroSheet ALB."
   vpc_id      = var.vpc_id
 
   ingress {

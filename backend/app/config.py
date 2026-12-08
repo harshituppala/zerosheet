@@ -8,11 +8,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    database_url: str = "postgresql+asyncpg://ledgerpulse:ledgerpulse@postgres:5432/ledgerpulse"
+    zerosheet_env: str = "local"
+    database_url: str = "postgresql+asyncpg://zerosheet:zerosheet_dev@postgres:5432/zerosheet"
     redis_url: str = "redis://redis:6379/0"
     event_bus_backend: str = "redis"
-    event_stream_name: str = "ledgerpulse:events"
-    realtime_pubsub_channel: str = "ledgerpulse:realtime"
+    event_stream_name: str = "zerosheet:ledger_events"
+    realtime_pubsub_channel: str = "zerosheet:telemetry"
     sqs_queue_url: str = ""
     aws_region: str = "ca-central-1"
     log_level: str = "INFO"

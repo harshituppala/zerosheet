@@ -13,7 +13,11 @@ COPY alembic ./alembic
 COPY scripts ./scripts
 COPY tests ./tests
 
-RUN pip install --upgrade pip && pip install ".[dev]"
+RUN pip install --upgrade pip && pip install ".[dev]" \
+    && adduser --disabled-password --gecos "" zerosheet \
+    && chown -R zerosheet:zerosheet /app
+
+USER zerosheet
 
 EXPOSE 8000
 
