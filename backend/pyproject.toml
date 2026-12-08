@@ -1,5 +1,5 @@
 [project]
-name = "ledgerpulse-backend"
+name = "zerosheet"
 version = "0.1.0"
 description = "Double entry real time payment, fraud, and dispute ledger backend"
 requires-python = ">=3.12"

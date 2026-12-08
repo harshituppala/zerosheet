@@ -27,23 +27,47 @@ export function formatShortDate(iso: string): string {
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return date.toLocaleDateString("en-CA", {
+  return date.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
   });
 }
 
+export function formatMonthDay(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso;
+  }
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
+}
+
 export function formatRuleLabel(ruleCode: string): string {
   switch (ruleCode) {
     case "CARD_TESTING_BURST":
-      return "Card Testing Burst";
+      return "Rapid small transfers";
     case "HIGH_VELOCITY_SPIKE":
-      return "High Velocity Spike";
+      return "Unusual transfer spike";
     case "DUPLICATE_AMOUNT_STREAK":
-      return "Duplicate Amount Streak";
+      return "Repeated identical amounts";
     default:
-      return ruleCode.replaceAll("_", " ");
+      return ruleCode.replaceAll("_", " ").toLowerCase();
+  }
+}
+
+export function formatSeverityLabel(severity: string): string {
+  switch (severity.toUpperCase()) {
+    case "CRITICAL":
+      return "Critical";
+    case "HIGH":
+      return "High";
+    case "MEDIUM":
+      return "Medium";
+    default:
+      return severity;
   }
 }
 
@@ -52,13 +76,13 @@ export function formatDisputeStatus(status: string): string {
     case "OPEN":
       return "Open";
     case "EVIDENCE_REQUESTED":
-      return "Evidence Requested";
+      return "Proof requested";
     case "UNDER_REVIEW":
-      return "Under Review";
+      return "Under review";
     case "RESOLVED_CUSTOMER_WIN":
-      return "Resolved: Customer Win";
+      return "Customer won";
     case "RESOLVED_MERCHANT_WIN":
-      return "Resolved: Merchant Win";
+      return "Merchant won";
     default:
       return status.replaceAll("_", " ");
   }
@@ -67,16 +91,33 @@ export function formatDisputeStatus(status: string): string {
 export function formatTxType(txType: string): string {
   switch (txType) {
     case "GENESIS_FUNDING":
-      return "Genesis Funding";
+      return "Initial funding";
     case "TRANSFER":
       return "Transfer";
     case "DISPUTE_HOLD":
-      return "Escrow Hold";
+      return "Escrow hold";
     case "DISPUTE_REVERSAL":
-      return "Customer Reversal";
+      return "Customer refund";
     case "DISPUTE_RELEASE":
-      return "Merchant Release";
+      return "Merchant release";
     default:
       return txType.replaceAll("_", " ");
+  }
+}
+
+export function formatAccountType(accountType: string): string {
+  switch (accountType.toUpperCase()) {
+    case "CUSTOMER":
+      return "Customer";
+    case "MERCHANT":
+      return "Merchant";
+    case "ESCROW":
+      return "Escrow";
+    case "CLEARING":
+      return "Clearing";
+    case "SYSTEM":
+      return "System";
+    default:
+      return accountType.charAt(0).toUpperCase() + accountType.slice(1).toLowerCase();
   }
 }

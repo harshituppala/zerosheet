@@ -1,38 +1,53 @@
 import type { FraudAlert } from "../types";
-import { formatRuleLabel, formatTime } from "../format";
+import { formatRuleLabel, formatSeverityLabel, formatTime } from "../format";
 
 interface FraudFeedProps {
   alerts: FraudAlert[];
 }
 
-function severityBadgeClass(severity: string): string {
-  switch (severity) {
+function severityTagClass(severity: string): string {
+  switch (severity.toUpperCase()) {
     case "CRITICAL":
-      return "badge-rose";
+      return "tag-rose";
     case "HIGH":
-      return "badge-amber";
+      return "tag-amber";
     default:
-      return "badge-cyan";
+      return "tag-neutral";
+  }
+}
+
+function severityDotClass(severity: string): string {
+  switch (severity.toUpperCase()) {
+    case "CRITICAL":
+      return "critical";
+    case "HIGH":
+      return "high";
+    default:
+      return "medium";
   }
 }
 
 export function FraudFeed({ alerts }: FraudFeedProps) {
   return (
-    <section className="card" aria-label="Live Fraud Velocity Alert Feed">
-      <div className="card-header">
+    <section
+      id="fraud-alerts"
+      className="panel fraud-panel"
+      aria-label="Real time fraud alerts"
+    >
+      <div className="panel-header panel-header-center">
         <div>
-          <h2 className="card-title">Live Fraud Velocity Alert Feed</h2>
-          <p className="card-subtitle">
-            Asynchronous alerts scored from Redis Streams outbox events.
-          </p>
+          <h2 className="panel-title">Real time fraud alerts</h2>
+          <p className="panel-subtitle">Flags unusual spending patterns as transfers arrive.</p>
         </div>
-        <span className="badge badge-amber">{alerts.length} ALERTS</span>
+        <span className="count-pill mono">
+          {alerts.length} {alerts.length === 1 ? "alert" : "alerts"}
+        </span>
       </div>
 
       {alerts.length === 0 ? (
         <div className="empty-state">
-          No fraud alerts yet. Enable Trigger Card Testing Fraud Burst and run a stress burst to
-          observe real time sliding window detection.
+          No alerts yet. Turn on Simulate suspicious spending above and run a stress test to watch
+          real time detection in action.
         </div>
       ) : (
         <div className="fraud-list">
@@ -40,19 +55,23 @@ export function FraudFeed({ alerts }: FraudFeedProps) {
             const summary =
               typeof alert.details.summary === "string"
                 ? alert.details.summary
-                : "Velocity threshold exceeded";
+                : "Spending velocity threshold exceeded";
             return (
-              <article key={alert.id} className={`fraud-item sev-${alert.severity}`}>
-                <div className="fraud-item-top">
-                  <span className="fraud-rule-name">{formatRuleLabel(alert.rule_code)}</span>
-                  <span className={`badge ${severityBadgeClass(alert.severity)}`}>
-                    {alert.severity}
-                  </span>
+              <article key={alert.id} className="fraud-row">
+                <div className="fraud-row-top">
+                  <div className="fraud-rule-group">
+                    <span className={`fraud-dot ${severityDotClass(alert.severity)}`} />
+                    <span className="fraud-rule-name">{formatRuleLabel(alert.rule_code)}</span>
+                  </div>
+                  <div className="fraud-right-meta">
+                    <span className={`tag ${severityTagClass(alert.severity)}`}>
+                      {formatSeverityLabel(alert.severity)}
+                    </span>
+                    <span className="fraud-time">{formatTime(alert.created_at)}</span>
+                  </div>
                 </div>
-                <div className="fraud-summary-text">{summary}</div>
-                <div className="fraud-meta">
-                  <span>Account: {alert.account_name}</span>
-                  <span>{formatTime(alert.created_at)}</span>
+                <div className="fraud-detail">
+                  <span className="fraud-account">{alert.account_name}</span> · {summary}
                 </div>
               </article>
             );

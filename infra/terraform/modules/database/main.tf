@@ -32,7 +32,7 @@ resource "aws_db_instance" "postgres" {
   max_allocated_storage     = 200
   storage_type              = "gp3"
   storage_encrypted         = true
-  db_name                   = "ledgerpulse"
+  db_name                   = "zerosheet"
   username                  = var.db_username
   password                  = var.db_password
   db_subnet_group_name      = aws_db_subnet_group.postgres.name

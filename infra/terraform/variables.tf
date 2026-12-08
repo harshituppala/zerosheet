@@ -1,7 +1,7 @@
 variable "project_name" {
   description = "Base prefix applied to all AWS resources."
   type        = string
-  default     = "ledgerpulse"
+  default     = "zerosheet"
 }
 
 variable "environment" {
@@ -11,7 +11,7 @@ variable "environment" {
 }
 
 variable "aws_region" {
-  description = "AWS region for LedgerPulse deployment."
+  description = "AWS region for ZeroSheet deployment."
   type        = string
   default     = "ca-central-1"
 }
@@ -40,7 +40,7 @@ variable "db_instance_class" {
 variable "db_username" {
   description = "Master database username."
   type        = string
-  default     = "ledgerpulse"
+  default     = "zerosheet"
 }
 
 variable "db_password" {

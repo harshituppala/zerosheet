@@ -13,13 +13,13 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: ledgerpulse
-          POSTGRES_PASSWORD: ledgerpulse
-          POSTGRES_DB: ledgerpulse
+          POSTGRES_USER: zerosheet
+          POSTGRES_PASSWORD: zerosheet_dev
+          POSTGRES_DB: zerosheet
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U ledgerpulse -d ledgerpulse"
+          --health-cmd="pg_isready -U zerosheet -d zerosheet"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
@@ -38,7 +38,7 @@ jobs:
         working-directory: backend
 
     env:
-      DATABASE_URL: postgresql+asyncpg://ledgerpulse:ledgerpulse@127.0.0.1:5432/ledgerpulse
+      DATABASE_URL: postgresql+asyncpg://zerosheet:zerosheet_dev@127.0.0.1:5432/zerosheet
       REDIS_URL: redis://127.0.0.1:6379/0
 
     steps:

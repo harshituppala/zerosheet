@@ -21,6 +21,7 @@ import { ConservationBar } from "./components/ConservationBar";
 import { DisputeWorkbench } from "./components/DisputeWorkbench";
 import { FraudFeed } from "./components/FraudFeed";
 import { TelemetryChart } from "./components/TelemetryChart";
+import { formatCents } from "./format";
 import type {
   Account,
   BurstProgress,
@@ -186,7 +187,7 @@ export function App() {
       const updated = await updateChaosConfig(patch);
       setChaosConfig(updated);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Failed to update chaos config");
+      setErrorMessage(err instanceof Error ? err.message : "Failed to update simulator settings");
     }
   };
 
@@ -214,7 +215,7 @@ export function App() {
       setInvariants(invData);
       setFraudAlerts(alertData);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Chaos burst failed");
+      setErrorMessage(err instanceof Error ? err.message : "Stress test failed");
     } finally {
       setBurstRunning(false);
       setBurstProgress(null);
@@ -261,7 +262,7 @@ export function App() {
       const updated = await requestDisputeEvidence(dispute.id, dispute.version);
       await syncAfterDisputeMutation(updated);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Failed to request evidence");
+      setErrorMessage(err instanceof Error ? err.message : "Failed to request merchant proof");
     } finally {
       setDisputeBusy(false);
     }
@@ -274,7 +275,7 @@ export function App() {
       const updated = await submitDisputeEvidence(dispute.id, summary, dispute.version);
       await syncAfterDisputeMutation(updated);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Failed to submit evidence");
+      setErrorMessage(err instanceof Error ? err.message : "Failed to submit merchant proof");
     } finally {
       setDisputeBusy(false);
     }
@@ -291,72 +292,178 @@ export function App() {
       const updated = await resolveDispute(dispute.id, outcome, note, dispute.version);
       await syncAfterDisputeMutation(updated);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : "Failed to resolve dispute");
+      setErrorMessage(err instanceof Error ? err.message : "Failed to settle dispute");
     } finally {
       setDisputeBusy(false);
     }
   };
 
+  const driftVerified = invariants?.verified ?? true;
+  const driftFormatted = invariants ? formatCents(invariants.drift_cents) : "$0.00";
+
   return (
     <div className="app-shell">
-      <header className="top-header">
-        <div className="brand-group">
-          <div className="brand-title-row">
-            <span className="brand-mark" aria-hidden="true" />
-            <h1 className="brand-title">LedgerPulse</h1>
+      <div className="editorial-stage">
+        <header className="stage-topbar">
+          <div className="stage-topbar-inner">
+            <div className="brand-row">
+              <span className="brand-logo" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                  <rect
+                    x="1.75"
+                    y="2.25"
+                    width="12.5"
+                    height="11.5"
+                    rx="1.75"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                  />
+                  <line
+                    x1="8"
+                    y1="2.25"
+                    x2="8"
+                    y2="13.75"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                  />
+                  <line
+                    x1="3.75"
+                    y1="6"
+                    x2="6.25"
+                    y2="6"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1="9.75"
+                    y1="6"
+                    x2="12.25"
+                    y2="6"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1="3.75"
+                    y1="9.5"
+                    x2="6.25"
+                    y2="9.5"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                    strokeLinecap="round"
+                    opacity="0.6"
+                  />
+                  <line
+                    x1="9.75"
+                    y1="9.5"
+                    x2="12.25"
+                    y2="9.5"
+                    stroke="currentColor"
+                    strokeWidth="1.25"
+                    strokeLinecap="round"
+                    opacity="0.6"
+                  />
+                </svg>
+              </span>
+              <span className="brand-name">ZeroSheet</span>
+              <span className="brand-slash" aria-hidden="true">
+                /
+              </span>
+              <span className="brand-context">Double entry payment ledger</span>
+            </div>
+
+            <div className="topbar-actions">
+              <span className="stream-indicator">
+                <span className={`status-dot ${wsConnected ? "online" : "offline"}`} />
+                {wsConnected ? "Live updates" : "Reconnecting"}
+              </span>
+              <span className={`stage-pill ${driftVerified ? "stage-pill-emerald" : "stage-pill-rose"}`}>
+                Drift {driftFormatted} · {driftVerified ? "Balanced" : "Check failed"}
+              </span>
+              <button
+                type="button"
+                className="btn-stage-ghost"
+                onClick={() => void refreshCoreData()}
+              >
+                Refresh
+              </button>
+            </div>
           </div>
-          <p className="brand-subtitle">
-            Real Time Double Entry Settlement, Fraud Velocity, and Dispute Operations Console
-          </p>
-        </div>
+        </header>
 
-        <div className="header-actions">
-          <div className="stream-badge">
-            <span className={`status-dot ${wsConnected ? "online" : "offline"}`} />
-            {wsConnected ? "LIVE STREAM" : "RECONNECTING"}
+        <section className="stage-hero" aria-label="ZeroSheet overview and live balance sheet">
+          <div className="stage-hero-grid">
+            <div className="stage-hero-copy">
+              <h1 className="hero-headline">A balance sheet ledger that never loses a cent.</h1>
+              <p className="hero-description">
+                Just like an accounting balance sheet where every debit must match a credit,
+                ZeroSheet requires every dollar moving between customers, merchants, and escrow
+                accounts to net out to zero drift. Even when hundreds of payments hit at once or
+                duplicate requests retry, it stops double charges, flags suspicious rapid spending
+                in real time, and lets reviewers settle disputes step by step.
+              </p>
+              <nav className="hero-jump-links" aria-label="Interactive walkthrough">
+                <a className="hero-jump-link" href="#stress-simulator">
+                  <span className="hero-jump-num">1</span>
+                  <span>Run a stress test</span>
+                </a>
+                <a className="hero-jump-link" href="#fraud-alerts">
+                  <span className="hero-jump-num">2</span>
+                  <span>Watch fraud alerts</span>
+                </a>
+                <a className="hero-jump-link" href="#dispute-workbench">
+                  <span className="hero-jump-num">3</span>
+                  <span>Settle a dispute</span>
+                </a>
+              </nav>
+            </div>
+
+            <ConservationBar invariants={invariants} accounts={accounts} />
           </div>
-          <button type="button" className="btn btn-sm" onClick={() => void refreshCoreData()}>
-            Verify Invariants
-          </button>
-        </div>
-      </header>
-
-      {errorMessage ? (
-        <div className="error-banner" role="alert">
-          <span>{errorMessage}</span>
-          <button type="button" className="btn btn-sm" onClick={() => setErrorMessage(null)}>
-            Dismiss
-          </button>
-        </div>
-      ) : null}
-
-      <ConservationBar invariants={invariants} />
-
-      <ChaosControlPanel
-        config={chaosConfig}
-        running={burstRunning}
-        progress={burstProgress}
-        lastSummary={lastBurstSummary}
-        onUpdateConfig={handleUpdateChaosConfig}
-        onRunBurst={handleRunBurst}
-      />
-
-      <div className="two-col-grid">
-        <TelemetryChart points={telemetry} />
-        <FraudFeed alerts={fraudAlerts} />
+        </section>
       </div>
 
-      <DisputeWorkbench
-        transactions={transactions}
-        disputes={disputes}
-        busy={disputeBusy}
-        onOpenDispute={handleOpenDispute}
-        onRequestEvidence={handleRequestEvidence}
-        onSubmitEvidence={handleSubmitEvidence}
-        onResolveDispute={handleResolveDispute}
-      />
+      <main className="workspace-container">
+        {errorMessage ? (
+          <div className="error-banner" role="alert">
+            <span>{errorMessage}</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setErrorMessage(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null}
 
-      <AccountsPanel accounts={accounts} />
+        <ChaosControlPanel
+          config={chaosConfig}
+          running={burstRunning}
+          progress={burstProgress}
+          lastSummary={lastBurstSummary}
+          onUpdateConfig={handleUpdateChaosConfig}
+          onRunBurst={handleRunBurst}
+        />
+
+        <div className="observability-grid">
+          <TelemetryChart points={telemetry} />
+          <FraudFeed alerts={fraudAlerts} />
+        </div>
+
+        <DisputeWorkbench
+          transactions={transactions}
+          disputes={disputes}
+          busy={disputeBusy}
+          onOpenDispute={handleOpenDispute}
+          onRequestEvidence={handleRequestEvidence}
+          onSubmitEvidence={handleSubmitEvidence}
+          onResolveDispute={handleResolveDispute}
+        />
+
+        <AccountsPanel accounts={accounts} />
+      </main>
     </div>
   );
 }

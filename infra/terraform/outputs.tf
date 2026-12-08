@@ -9,7 +9,7 @@ output "api_alb_dns_name" {
 }
 
 output "ecr_repository_url" {
-  description = "ECR repository URL for the LedgerPulse backend container image."
+  description = "ECR repository URL for the ZeroSheet backend container image."
   value       = module.backend_service.ecr_repository_url
 }
 

@@ -13,7 +13,7 @@ logger = structlog.get_logger(__name__)
 
 
 class OutboxRelay:
-    def __init__(self, event_bus: EventBus, topic: str = "ledgerpulse:events") -> None:
+    def __init__(self, event_bus: EventBus, topic: str = "zerosheet:ledger_events") -> None:
         self._bus = event_bus
         self._topic = topic
 

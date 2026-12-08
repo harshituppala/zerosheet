@@ -1,1 +1,1 @@
-"""LedgerPulse backend package."""
+"""ZeroSheet backend package."""

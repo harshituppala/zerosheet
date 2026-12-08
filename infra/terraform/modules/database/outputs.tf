@@ -7,6 +7,6 @@ output "db_instance_id" {
 }
 
 output "asyncpg_database_url" {
-  value     = "postgresql+asyncpg://${var.db_username}:${var.db_password}@${aws_db_instance.postgres.endpoint}/ledgerpulse"
+  value     = "postgresql+asyncpg://${var.db_username}:${var.db_password}@${aws_db_instance.postgres.endpoint}/zerosheet"
   sensitive = true
 }

@@ -15,7 +15,7 @@ from redis.asyncio import Redis
 
 logger = structlog.get_logger(__name__)
 
-DUPLICATE_BLOCKS_REDIS_KEY = "ledgerpulse:metrics:duplicate_blocks"
+DUPLICATE_BLOCKS_REDIS_KEY = "zerosheet:metrics:duplicate_blocks"
 
 
 def compute_percentile(samples: list[float], pct: float) -> float:

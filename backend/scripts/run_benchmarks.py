@@ -44,7 +44,7 @@ class WorkloadResult:
 async def run_all_benchmarks() -> dict[str, object]:
     db_url = os.environ.get(
         "DATABASE_URL",
-        "postgresql+asyncpg://ledgerpulse:ledgerpulse@postgres:5432/ledgerpulse",
+        "postgresql+asyncpg://zerosheet:zerosheet_dev@postgres:5432/zerosheet",
     )
     redis_url = os.environ.get("REDIS_URL", "redis://redis:6379/0")
 

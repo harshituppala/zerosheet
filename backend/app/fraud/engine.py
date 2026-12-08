@@ -144,7 +144,7 @@ class FraudEngine:
     def __init__(
         self,
         consumer_name: str = "fraud-engine",
-        realtime_channel: str = "ledgerpulse:realtime",
+        realtime_channel: str = "zerosheet:telemetry",
     ) -> None:
         self._consumer_name = consumer_name
         self._realtime_channel = realtime_channel
