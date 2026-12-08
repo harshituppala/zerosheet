@@ -1638,13 +1638,26 @@ body {
 }
 
 .account-code {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   font-size: 10.5px;
   color: var(--ink-muted);
+}
+
+.account-code-slug {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.account-code-version {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .account-share {

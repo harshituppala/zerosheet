@@ -91,7 +91,10 @@ export function AccountsPanel({ accounts }: AccountsPanelProps) {
                   />
                 </div>
                 <div className="account-foot-row">
-                  <span className="account-code">{acct.code} · v{acct.version}</span>
+                  <span className="account-code" title={`${acct.code} · v${acct.version}`}>
+                    <span className="account-code-slug">{acct.code}</span>
+                    <span className="account-code-version">· v{acct.version}</span>
+                  </span>
                   <span className="account-share">{shareCaption}</span>
                 </div>
               </div>
