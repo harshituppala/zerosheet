@@ -1,92 +1,143 @@
 # ZeroSheet
 
-Every accounting balance sheet lives by one rule: every dollar leaving one account has to land in another, so total debits minus total credits always equals `$0.00`. **ZeroSheet** is a double-entry payment ledger, real-time fraud monitor, and dispute settlement console built around that exact invariant, powered by PostgreSQL 16, Redis 7 Streams, FastAPI, React, and AWS Terraform.
+A payments ledger that never loses or double-counts a cent, even when many payments hit it at the same moment.
 
-If you can run hundreds of opposing transfers, duplicate mobile retries, and concurrent chargeback resolutions at the same time and still finish with `$0.00` drift across every account and journal row, your ledger is doing its job.
+Under the hood it's a double-entry ledger with fraud rules and chargeback handling, built around one rule: however much concurrent traffic hits it, total debits minus total credits ends at exactly $0.00. It runs locally with Docker Compose and ships with Terraform for AWS.
 
-## Where this gets used in the real world
-
-Systems built on this pattern sit behind almost every product that holds or moves customer funds:
-
-- **Payment processors and card networks**: Recording every authorization, capture, refund, and settlement leg without losing pennies during traffic spikes or retry storms.
-- **Digital banks and consumer wallets**: Keeping real-time balances synchronized with an immutable audit trail so customers can never overdraft an asset account or spend the same deposit twice.
-- **Ride-sharing and multi-party marketplaces**: Holding buyer funds in an escrow account until a trip finishes or an order is delivered, then releasing exact splits to drivers, sellers, or platform fees.
-- **Chargeback and dispute operations**: Freezing disputed funds out of a merchant's balance while evidence is gathered, tracking response deadlines, and settling refunds or releases as auditable entries.
-
-## Why it helps
-
-- **No silent penny drift**: Storing balances in floating-point numbers eventually produces rounding errors that break end-of-day reconciliation. ZeroSheet stores all money as signed 64-bit integer cents (`BIGINT`) and writes balanced `DEBIT` and `CREDIT` legs inside a single database transaction.
-- **No double charges on flaky networks**: When a mobile app loses signal at checkout or a payment webhook fires twice, retrying the request returns the original receipt instead of charging the customer again.
-- **Fraud caught before a burst drains an account**: Suspicious patterns like rapid micro-charge card testing, sudden velocity spikes, or repeated identical amounts are flagged in milliseconds without slowing down checkout writes.
-- **Auditable disputes instead of manual SQL fixes**: Support teams move claims through a guided workflow with an escrow hold, merchant proof collection, and an automatic 15-day response deadline, leaving a complete journal trail for every cent.
-
-## What is technically hard under the hood
-
-Building a toy ledger that works one request at a time is easy. Keeping the books balanced under high concurrency, network retries, and process crashes takes five specific mechanisms:
-
-1. **Single-transaction integer accounting (`BIGINT`)**: Every transfer, escrow hold, refund, and release inserts one `ledger_transactions` row, paired `DEBIT` and `CREDIT` rows in `ledger_entries`, account balance updates with version increments, and an outbox row in one atomic PostgreSQL transaction. Floats and booleans are rejected at the boundary, and a database `CHECK` constraint prevents non-clearing asset accounts from going negative.
-2. **Deadlock-free lock ordering**: When transfer `A -> B` and opposing transfer `B -> A` run simultaneously, naive row locking creates a classic circular wait deadlock. ZeroSheet locks participating rows with `SELECT ... FOR UPDATE` sorted by ascending account UUID, eliminating cycles. Under 300 opposing transfers at concurrency 32, it posts all 300 at `862.9 tx/s` with `0` deadlocks.
-3. **Advisory-locked `Idempotency-Key` guard**: Checking a table before inserting still races when 50 identical retries land in the same millisecond. ZeroSheet hashes the canonical transfer payload with SHA256 and acquires `pg_advisory_xact_lock` on the key before touching account rows. In a 50-way concurrent retry storm, `1` payment posts, `49` receive the original transaction as safe replays, and any retry with an altered payload is rejected with `HTTP 409 Conflict`.
-4. **Transactional Outbox and idempotent fraud scoring**: Publishing directly to a message broker inside a request handler risks losing events on crash or emitting phantom events after a rollback. ZeroSheet writes events to `outbox_events` inside the ledger transaction. A background worker claims batches with `SELECT ... FOR UPDATE SKIP LOCKED`, publishes them to an `EventBus` (Redis Streams locally, Amazon SQS on AWS), and evaluates sliding-window fraud rules (`CARD_TESTING_BURST`, `HIGH_VELOCITY_SPIKE`, `DUPLICATE_AMOUNT_STREAK`). A `processed_events` table and unique `(transaction_id, rule_code)` keys guarantee crash recovery with zero lost events and zero duplicate alerts.
-5. **Optimistic version-locked dispute state machine**: Disputes transition strictly along `OPEN -> EVIDENCE_REQUESTED -> UNDER_REVIEW -> RESOLVED_CUSTOMER_WIN | RESOLVED_MERCHANT_WIN`. Every mutation verifies the caller's expected `version` so two reviewers (or a reviewer and the 15-day SLA auto-expiry check) cannot double-settle a claim. Opening a dispute debits the merchant into `escrow:avalon_hold`; resolution either refunds the customer or releases the hold back to the merchant.
-
-## Measured benchmarks
-
-Recorded with `backend/scripts/run_benchmarks.py` against local PostgreSQL 16 and Redis 7 containers on Docker Desktop (ARM64):
-
-| Workload | Requests | Concurrency | Posted | Blocked Replays | Deadlocks | Throughput | p50 | p95 | p99 | Drift |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Bidirectional contention (`A <-> B`) | 300 | 32 | 300 | 0 | 0 | 862.9 tx/s | 22.10 ms | 103.81 ms | 149.35 ms | $0.00 |
-| Idempotency storm (1 shared key) | 50 | 50 | 1 | 49 | 0 | 403.5 tx/s | 64.05 ms | 112.21 ms | 116.65 ms | $0.00 |
-| Stress burst (35% retries + fraud) | 200 | 24 | 134 | 66 | 0 | 1026.1 tx/s | 14.87 ms | 68.29 ms | 102.47 ms | $0.00 |
-
-See [docs/architecture.md](docs/architecture.md) for the write path, dispute state machine, and AWS Terraform layout, and [docs/invariants_and_benchmarks.md](docs/invariants_and_benchmarks.md) for the six SQL invariant checks, test suite breakdown, and outbox drain timings.
-
-## Quick start
-
-Start PostgreSQL 16, Redis 7, the FastAPI service, the outbox/fraud worker, and the React console with Docker Compose:
+## Running it
 
 ```bash
+cp .env.example .env
 docker compose -p zerosheet up -d --build
 ```
 
-Once the containers are healthy, open:
+When the containers are healthy:
 
-- Interactive console: `http://localhost:5174`
-- API docs (OpenAPI): `http://localhost:8002/docs`
-- Health check: `http://localhost:8002/health`
-- Live invariants check: `http://localhost:8002/api/v1/ledger/invariants`
+| What | Where |
+| --- | --- |
+| Console | http://localhost:5174 |
+| API docs (OpenAPI) | http://localhost:8002/docs |
+| Live invariant check | http://localhost:8002/api/v1/ledger/invariants |
 
-Inside the console, use the stress simulator to inject duplicate retries, network latency, and suspicious spending bursts while watching rolling `p50/p95/p99` latency, fraud alerts, account pools, and dispute journal entries update live over WebSockets.
+The console's stress panel fires duplicate retries, injected latency and suspicious spending bursts. Latency percentiles, fraud alerts, balances and dispute entries update over a WebSocket.
 
-## Verification
+## How it fits together
+
+```mermaid
+flowchart LR
+    UI["React console"] -->|REST and WebSocket| API["FastAPI service"]
+    API -->|one transaction: ledger legs, balances, outbox row| PG[("PostgreSQL 16")]
+    Relay["Outbox relay"] -->|SKIP LOCKED| PG
+    Relay -->|transfer.posted| Bus["Event bus: Redis Streams locally, SQS on AWS"]
+    Bus --> Fraud["Fraud rules worker"]
+    Fraud -->|alerts, processed events| PG
+```
+
+Money moves synchronously. Everything that reacts to money moving (fraud scoring, live metrics, alerts) happens asynchronously from the outbox. A slow fraud check can never hold up a payment, and every committed payment still gets scored.
+
+## The parts that were hard
+
+**Opposing transfers deadlock.** If A pays B while B pays A, naive row locking gives you a circular wait. Every posting locks its accounts with `SELECT ... FOR UPDATE` in ascending ID order, so there is no cycle to form.
+
+**Retries arrive at the same millisecond.** Checking for an existing idempotency key before inserting still races. ZeroSheet takes `pg_advisory_xact_lock` on a hash of the key before it touches any account row. Fifty identical requests post one payment, the other forty-nine get the original receipt back, and a retry with a changed payload gets `409 Conflict`.
+
+**Events can't be lost or invented.** Publishing to a broker from the request handler loses events on a crash and emits phantom ones after a rollback. Instead, each transfer writes an `outbox_events` row in the same transaction. A worker claims batches with `SKIP LOCKED` and publishes them. A `processed_events` table and a unique key per transaction and rule mean a crashed worker can restart without duplicate alerts.
+
+**Two reviewers, one dispute.** Disputes go `OPEN → EVIDENCE_REQUESTED → UNDER_REVIEW → RESOLVED`. Every change checks the version the caller last saw, so a reviewer and the 15-day expiry job can't both settle the same claim. Opening a dispute moves the funds into an escrow account until it resolves.
+
+## Design decisions
+
+- **Integer cents everywhere.** Amounts are `BIGINT` cents. Floats are rejected at the API boundary, and a `CHECK` constraint stops asset accounts going negative.
+- **PostgreSQL as the source of truth.** One database with strong transactions is easier to reason about than a ledger split across services. Redis and SQS only carry copies of events.
+- **Advisory lock for idempotency.** A unique constraint alone would reject the duplicate, but the caller would get an error instead of the original receipt. The lock lets the second request wait and then replay the first result.
+- **Swappable event bus.** `EVENT_BUS_BACKEND` switches between Redis Streams and SQS without touching ledger or fraud code.
+
+More detail, including a step-by-step walkthrough of one transfer, is in [docs/architecture.md](docs/architecture.md). The six SQL invariant checks are in [docs/invariants_and_benchmarks.md](docs/invariants_and_benchmarks.md).
+
+## API
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `POST` | `/api/v1/transfers` | Post a transfer. Requires an `Idempotency-Key`. |
+| `GET` | `/api/v1/accounts` | Account balances |
+| `GET` | `/api/v1/transactions` | Recent transactions |
+| `GET` | `/api/v1/ledger/invariants` | Run the balance checks live |
+| `GET` | `/api/v1/disputes`, `/api/v1/disputes/{id}` | List or read disputes |
+| `POST` | `/api/v1/disputes/{id}/request-evidence`, `/submit-evidence`, `/resolve` | Move a dispute through its states |
+| `GET` | `/api/v1/fraud/alerts` | Fraud alerts raised by the worker |
+| `GET`, `POST` | `/api/v1/chaos/config` | Read or set injected latency and retry rates |
+| `POST` | `/api/v1/chaos/burst` | Fire a burst of concurrent transfers |
+| `WS` | `/ws/metrics` | Live latency, alerts and balances for the console |
+
+The full schema is at `/docs` when the API is running.
+
+## Configuration
+
+Set in `.env` (see `.env.example`):
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `REDIS_URL` | Redis for streams and live updates |
+| `EVENT_BUS_BACKEND` | `redis` locally, `sqs` on AWS |
+| `SQS_QUEUE_URL`, `AWS_REGION` | Used when the bus is SQS |
+| `OUTBOX_POLL_INTERVAL_SECONDS` | How often the relay looks for new events |
+| `SLA_CHECK_INTERVAL_SECONDS` | How often expired disputes are closed |
+| `CORS_ORIGINS` | Origins allowed to call the API |
+
+## Benchmarks
+
+Run with `make benchmark` against the local Compose stack on an ARM64 Mac.
+
+| Workload | Requests | Concurrency | Posted | Replayed | Deadlocks | Throughput | p95 | Drift |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A ⇄ B contention | 300 | 32 | 300 | 0 | 0 | 862.9 tx/s | 103.8 ms | $0.00 |
+| One idempotency key | 50 | 50 | 1 | 49 | 0 | 403.5 tx/s | 112.2 ms | $0.00 |
+| Mixed burst, 35% retries | 200 | 24 | 134 | 66 | 0 | 1026.1 tx/s | 68.3 ms | $0.00 |
+
+These are single-machine numbers. They show the invariants hold under contention. They don't tell you much about production capacity.
+
+## Tests and checks
 
 ```bash
-make lint         # ruff check across app, tests, and scripts
-make typecheck    # mypy --strict across app, tests, and scripts
-make test         # 22 unit, integration, and concurrency stress tests
-make benchmark    # run live throughput, contention, and outbox benchmarks
-make tf-validate  # terraform fmt, init, and validate
+make lint         # ruff
+make typecheck    # mypy --strict
+make test         # unit, integration and concurrency tests
+make benchmark    # the table above
+make tf-validate  # terraform fmt and validate
 ```
 
-## Repo layout
+CI runs lint, strict type checks, migrations, the full test suite, a frontend build and a Terraform format check on every push ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+
+## Deploying to AWS
+
+`infra/terraform/` has five modules: `frontend_cdn` (private S3 behind CloudFront), `backend_service` (ECS Fargate for the API and worker, behind a load balancer), `database` (encrypted RDS PostgreSQL in private subnets), `messaging` (SQS with a dead-letter queue) and `observability` (CloudWatch logs and alarms).
+
+```bash
+cd infra/terraform
+terraform init
+terraform plan -var-file=your.tfvars
+```
+
+The Terraform validates but isn't deployed publicly, so there's no live demo yet.
+
+## Layout
 
 ```text
-backend/
-  alembic/          Schema migrations
-  app/
-    api/            REST endpoints, Pydantic schemas, WebSocket stream
-    chaos/          Fault injection settings and concurrent burst runner
-    db/             SQLAlchemy 2.0 async engine and ORM tables
-    disputes/       Dispute state machine, version checks, escrow postings
-    events/         EventBus interface (Redis Streams local, AWS SQS cloud)
-    fraud/          Sliding-window velocity rules and idempotent consumer
-    ledger/         Double-entry posting logic, sorted locks, invariant checks
-    outbox/         SKIP LOCKED outbox relay
-    telemetry/      Rolling latency percentiles and WebSocket fanout
-  scripts/          Live benchmark runner
-  tests/            Unit, integration, and concurrency stress suites
-frontend/           Strict TypeScript React 18 console and Nginx proxy
-infra/terraform/    AWS modules (S3 + CloudFront OAC, ECS Fargate, RDS, SQS, CloudWatch)
-docs/               Architecture notes, invariants, and benchmark breakdown
+backend/app/ledger/     postings, lock ordering, idempotency, invariant queries
+backend/app/outbox/     SKIP LOCKED relay
+backend/app/fraud/      sliding-window rules and idempotent consumer
+backend/app/disputes/   state machine and escrow postings
+backend/app/chaos/      fault injection for the stress panel
+frontend/               React console behind Nginx
+infra/terraform/        AWS modules
+docs/                   architecture notes and invariant checks
 ```
+
+## Status
+
+A working local system with tests and benchmarks, built to explore how payment ledgers stay correct under concurrency. It has no authentication and uses seeded demo accounts, so it isn't meant to hold real money.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
