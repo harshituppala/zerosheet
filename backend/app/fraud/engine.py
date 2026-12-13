@@ -161,6 +161,8 @@ class FraudEngine:
         event_uuid = uuid.UUID(event_id)
 
         # Record event_id idempotently so broker redelivery after a crash is a no-op.
+        # TODO: the unique key is event_id alone. Make it (event_id, consumer_name)
+        # before a second consumer reads the same stream.
         insert_processed = (
             pg_insert(ProcessedEvent)
             .values(

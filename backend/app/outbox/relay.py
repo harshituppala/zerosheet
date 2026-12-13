@@ -46,6 +46,8 @@ class OutboxRelay:
                 event.last_error = None
                 published_count += 1
             except Exception as exc:
+                # TODO: no backoff or attempt limit, so a broken event is retried on
+                # every poll. SQS has a DLQ on AWS; locally nothing catches it.
                 event.last_error = str(exc)[:500]
                 logger.warning(
                     "outbox_publish_failed",

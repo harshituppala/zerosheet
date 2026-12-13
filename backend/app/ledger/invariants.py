@@ -12,6 +12,8 @@ async def verify_ledger_invariants(
     duplicate_blocks: int = 0,
 ) -> InvariantReport:
     """Verify double entry conservation and account balance integrity across the full database."""
+    # These scan whole tables, which is instant on demo data. With real volume
+    # they'd need to run incrementally from a checkpoint.
     totals_row = (
         await session.execute(
             text(
