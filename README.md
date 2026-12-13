@@ -1,27 +1,31 @@
 # ZeroSheet
 
-A payments ledger that never loses or double-counts a cent, even when many payments hit it at the same moment.
+ZeroSheet is a payments ledger I built to answer one question: if a few hundred payments hit the same accounts at the same moment, can I prove afterwards that no money was created or lost?
 
-Under the hood it's a double-entry ledger with fraud rules and chargeback handling, built around one rule: however much concurrent traffic hits it, total debits minus total credits ends at exactly $0.00. It runs locally with Docker Compose and ships with Terraform for AWS.
+Every payment is written as a debit and a matching credit, so the sum of all debits minus the sum of all credits should always be exactly zero. ZeroSheet checks that live, while you throw retries, latency and fraud-like bursts at it from a console. The name comes from that check. The sheet should always come out to zero.
 
-## Running it
+It runs on your laptop with Docker Compose. There's Terraform for AWS in the repo too, but I haven't deployed it publicly.
+
+## Try it
+
+You need Docker. Then:
 
 ```bash
 cp .env.example .env
 docker compose -p zerosheet up -d --build
 ```
 
-When the containers are healthy:
+Give it a minute for PostgreSQL and the migrations, then open the console at http://localhost:5174.
 
-| What | Where |
-| --- | --- |
-| Console | http://localhost:5174 |
-| API docs (OpenAPI) | http://localhost:8002/docs |
-| Live invariant check | http://localhost:8002/api/v1/ledger/invariants |
+The stress panel on the right is the fun part. Turn the duplicate rate up, add some injected latency and fire a burst. You'll see latency percentiles move, fraud alerts appear and balances shift, all over a WebSocket. The drift figure at the top is the one that matters, and it should stay at $0.00 whatever you do.
 
-The console's stress panel fires duplicate retries, injected latency and suspicious spending bursts. Latency percentiles, fraud alerts, balances and dispute entries update over a WebSocket.
+If you'd rather poke the API directly, the OpenAPI docs are at http://localhost:8002/docs, and http://localhost:8002/api/v1/ledger/invariants runs the full set of balance checks on demand.
 
-## How it fits together
+The demo starts with seeded accounts named after places around St. John's: Quidi Vidi Coffee Co and Cabot Marine Supply as merchants, a handful of customers, a Harbourview clearing account and the Avalon escrow hold that disputes use.
+
+## What happens to one payment
+
+Following a single `POST /api/v1/transfers` through the code is the quickest way to understand the whole thing.
 
 ```mermaid
 flowchart LR
@@ -33,61 +37,56 @@ flowchart LR
     Fraud -->|alerts, processed events| PG
 ```
 
-Money moves synchronously. Everything that reacts to money moving (fraud scoring, live metrics, alerts) happens asynchronously from the outbox. A slow fraud check can never hold up a payment, and every committed payment still gets scored.
+The request has to carry an `Idempotency-Key` header. [`ledger/service.py`](backend/app/ledger/service.py) validates the basics first: the amount is a positive integer number of cents (floats and booleans are rejected), the currency is a three-letter code, and the two accounts are different.
 
-## The parts that were hard
+Then it takes a PostgreSQL advisory lock on a hash of the idempotency key. Any other request with the same key now waits here. Once it has the lock, it looks for an existing transaction with that key. If it finds one and the payload hash matches, it returns the original receipt with `200` and `replayed: true`. If the key was reused with a different payload, that's a `409`.
 
-**Opposing transfers deadlock.** If A pays B while B pays A, naive row locking gives you a circular wait. Every posting locks its accounts with `SELECT ... FOR UPDATE` in ascending ID order, so there is no cycle to form.
+For a new payment, it locks the two account rows with `SELECT ... FOR UPDATE`, always in ascending ID order. It works out both new balances, refuses to take an asset account below zero, and writes four things in one database transaction: the transaction row, the debit entry, the credit entry and an `outbox_events` row describing what happened. Then it commits and returns `201`.
 
-**Retries arrive at the same millisecond.** Checking for an existing idempotency key before inserting still races. ZeroSheet takes `pg_advisory_xact_lock` on a hash of the key before it touches any account row. Fifty identical requests post one payment, the other forty-nine get the original receipt back, and a retry with a changed payload gets `409 Conflict`.
+Nothing has talked to Redis yet. The [outbox relay](backend/app/outbox/relay.py) polls for unpublished rows, claims a batch with `FOR UPDATE SKIP LOCKED` so two relays never grab the same row, publishes them and marks them sent. The [fraud worker](backend/app/fraud/engine.py) consumes `transfer.posted` events, looks back over the sending account's recent transfers and raises alerts.
 
-**Events can't be lost or invented.** Publishing to a broker from the request handler loses events on a crash and emits phantom ones after a rollback. Instead, each transfer writes an `outbox_events` row in the same transaction. A worker claims batches with `SKIP LOCKED` and publishes them. A `processed_events` table and a unique key per transaction and rule mean a crashed worker can restart without duplicate alerts.
+That split is deliberate. Money moves synchronously, inside the request. Everything that reacts to money moving happens afterwards, from the outbox. A slow fraud check can't hold up a payment, and a payment that committed can't skip the fraud check.
 
-**Two reviewers, one dispute.** Disputes go `OPEN → EVIDENCE_REQUESTED → UNDER_REVIEW → RESOLVED`. Every change checks the version the caller last saw, so a reviewer and the 15-day expiry job can't both settle the same claim. Opening a dispute moves the funds into an escrow account until it resolves.
+## Four ways this could have gone wrong
 
-## Design decisions
+The core of the project is the handful of concurrency problems that a naive ledger gets wrong. Each one has a test in [`tests/stress`](backend/tests/stress/test_concurrency_stress.py) that fails if I break the fix.
 
-- **Integer cents everywhere.** Amounts are `BIGINT` cents. Floats are rejected at the API boundary, and a `CHECK` constraint stops asset accounts going negative.
-- **PostgreSQL as the source of truth.** One database with strong transactions is easier to reason about than a ledger split across services. Redis and SQS only carry copies of events.
-- **Advisory lock for idempotency.** A unique constraint alone would reject the duplicate, but the caller would get an error instead of the original receipt. The lock lets the second request wait and then replay the first result.
-- **Swappable event bus.** `EVENT_BUS_BACKEND` switches between Redis Streams and SQS without touching ledger or fraud code.
+The first is two people paying each other at the same time. If A pays B while B pays A, and each transaction locks its source account first, they can each end up holding one lock and waiting for the other. Sorting the two account IDs and always locking the smaller one first means there's no way to form that cycle. In the A ⇄ B benchmark below, 300 opposing transfers at a concurrency of 32 produce zero deadlocks.
 
-More detail, including a step-by-step walkthrough of one transfer, is in [docs/architecture.md](docs/architecture.md). The six SQL invariant checks are in [docs/invariants_and_benchmarks.md](docs/invariants_and_benchmarks.md).
+The second is retries that land in the same millisecond. A mobile client on a bad connection will retry, and sometimes the retries arrive together. "Check if the key exists, then insert" looks safe but races, because both requests can pass the check before either inserts. A unique constraint on the key would stop the second insert, but then the client gets an error for a payment that actually went through. The advisory lock fixes both. The second request waits, finds the first one's result and replays it. Fifty identical requests post one payment and replay the other forty-nine.
 
-## API
+The third is events getting lost or invented. If the request handler published to Redis directly, a crash between commit and publish would lose the event, and publishing before commit would announce payments that then rolled back. Writing the event to the outbox in the same transaction as the money means the two can't disagree. On the consuming side, the worker records each event ID in `processed_events` before acting, and fraud alerts are unique per transaction and rule, so a worker that crashes halfway and gets the event again doesn't double up.
 
-| Method | Path | What it does |
+The fourth is two people settling the same dispute. A dispute goes `OPEN → EVIDENCE_REQUESTED → UNDER_REVIEW` and ends as a customer win or a merchant win ([`disputes/machine.py`](backend/app/disputes/machine.py)). Opening one moves the money into the escrow account. Every change locks the dispute row and checks that the transition is still legal, so when a reviewer and the 15-day expiry job race for the same claim, whoever comes second finds it already settled and gets a `409`. Callers can also send the version they last saw, and a stale version is rejected the same way. A dispute that runs out its 15 days without a decision resolves in the customer's favour.
+
+## The fraud rules
+
+The rules are deliberately simple sliding windows over one account's outgoing transfers. The thresholds sit at the top of [`fraud/engine.py`](backend/app/fraud/engine.py).
+
+| Rule | Fires when | Severity |
 | --- | --- | --- |
-| `POST` | `/api/v1/transfers` | Post a transfer. Requires an `Idempotency-Key`. |
-| `GET` | `/api/v1/accounts` | Account balances |
-| `GET` | `/api/v1/transactions` | Recent transactions |
-| `GET` | `/api/v1/ledger/invariants` | Run the balance checks live |
-| `GET` | `/api/v1/disputes`, `/api/v1/disputes/{id}` | List or read disputes |
-| `POST` | `/api/v1/disputes/{id}/request-evidence`, `/submit-evidence`, `/resolve` | Move a dispute through its states |
-| `GET` | `/api/v1/fraud/alerts` | Fraud alerts raised by the worker |
-| `GET`, `POST` | `/api/v1/chaos/config` | Read or set injected latency and retry rates |
-| `POST` | `/api/v1/chaos/burst` | Fire a burst of concurrent transfers |
-| `WS` | `/ws/metrics` | Live latency, alerts and balances for the console |
+| Card testing | 5 or more transfers of $5.00 or less within 60 seconds | High |
+| Velocity spike | 10 or more transfers of any size within 60 seconds | Critical |
+| Repeated amount | 3 or more transfers of the exact same amount within 120 seconds | Medium |
 
-The full schema is at `/docs` when the API is running.
+They're there to give the outbox something real to do, and to show alerts arriving live in the console. A real fraud system would weigh many more signals than this.
 
-## Configuration
+## How sure am I that it balances?
 
-Set in `.env` (see `.env.example`):
+`GET /api/v1/ledger/invariants` runs six checks straight against the tables ([`ledger/invariants.py`](backend/app/ledger/invariants.py)):
 
-| Variable | Purpose |
-| --- | --- |
-| `DATABASE_URL` | PostgreSQL connection string |
-| `REDIS_URL` | Redis for streams and live updates |
-| `EVENT_BUS_BACKEND` | `redis` locally, `sqs` on AWS |
-| `SQS_QUEUE_URL`, `AWS_REGION` | Used when the bus is SQS |
-| `OUTBOX_POLL_INTERVAL_SECONDS` | How often the relay looks for new events |
-| `SLA_CHECK_INTERVAL_SECONDS` | How often expired disputes are closed |
-| `CORS_ORIGINS` | Origins allowed to call the API |
+1. Total debits equal total credits across every entry.
+2. Every transaction has at least two entries, and its own debits equal its credits.
+3. Every account's stored balance equals the sum of its entries.
+4. No asset account is below zero.
+5. No idempotency key appears on more than one transaction.
+6. The sum of all account balances is zero.
 
-## Benchmarks
+The stress tests run them at the end of every scenario. [`docs/invariants_and_benchmarks.md`](docs/invariants_and_benchmarks.md) has the SQL and a longer explanation of each.
 
-Run with `make benchmark` against the local Compose stack on an ARM64 Mac.
+## Numbers
+
+These come from `make benchmark` against the local Compose stack on an ARM64 Mac:
 
 | Workload | Requests | Concurrency | Posted | Replayed | Deadlocks | Throughput | p95 | Drift |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -95,23 +94,65 @@ Run with `make benchmark` against the local Compose stack on an ARM64 Mac.
 | One idempotency key | 50 | 50 | 1 | 49 | 0 | 403.5 tx/s | 112.2 ms | $0.00 |
 | Mixed burst, 35% retries | 200 | 24 | 134 | 66 | 0 | 1026.1 tx/s | 68.3 ms | $0.00 |
 
-These are single-machine numbers. They show the invariants hold under contention. They don't tell you much about production capacity.
+They show the invariants holding under contention on one machine. They say very little about how this would behave as a production service.
 
-## Tests and checks
+## Reading the code
+
+If you want to read it rather than run it, this order makes the most sense:
+
+1. [`backend/app/ledger/service.py`](backend/app/ledger/service.py) for the posting path described above. It's about 230 lines and everything else hangs off it.
+2. [`backend/app/ledger/types.py`](backend/app/ledger/types.py) for the balance arithmetic and the error types the API maps to status codes.
+3. [`backend/app/outbox/relay.py`](backend/app/outbox/relay.py) and [`backend/app/events/bus.py`](backend/app/events/bus.py) for how events leave the database.
+4. [`backend/app/fraud/engine.py`](backend/app/fraud/engine.py), where the rules are a pure function and the consumer around them is the part that deals with redelivery.
+5. [`backend/app/disputes/`](backend/app/disputes) for the state machine and the escrow postings.
+6. [`backend/tests/stress/test_concurrency_stress.py`](backend/tests/stress/test_concurrency_stress.py) to see each of the four problems above being provoked on purpose.
+
+[`docs/architecture.md`](docs/architecture.md) walks through one transfer step by step with the actual SQL.
+
+## Checks
 
 ```bash
 make lint         # ruff
 make typecheck    # mypy --strict
-make test         # unit, integration and concurrency tests
+make test         # unit, integration and concurrency tests (needs the Compose stack)
 make benchmark    # the table above
 make tf-validate  # terraform fmt and validate
 ```
 
-CI runs lint, strict type checks, migrations, the full test suite, a frontend build and a Terraform format check on every push ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
+On every push, CI runs ruff, mypy, the migrations and the full test suite, builds the frontend and checks the Terraform formatting ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
 
-## Deploying to AWS
+## Configuration
 
-`infra/terraform/` has five modules: `frontend_cdn` (private S3 behind CloudFront), `backend_service` (ECS Fargate for the API and worker, behind a load balancer), `database` (encrypted RDS PostgreSQL in private subnets), `messaging` (SQS with a dead-letter queue) and `observability` (CloudWatch logs and alarms).
+Everything is read from `.env`. `.env.example` has working values for Compose.
+
+| Variable | What it controls |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string |
+| `REDIS_URL` | Redis, used for streams and for pushing live updates to the console |
+| `EVENT_BUS_BACKEND` | `redis` locally, `sqs` on AWS. Ledger and fraud code don't change. |
+| `SQS_QUEUE_URL`, `AWS_REGION` | Only read when the bus is SQS |
+| `OUTBOX_POLL_INTERVAL_SECONDS` | How often the relay looks for new events |
+| `SLA_CHECK_INTERVAL_SECONDS` | How often the worker expires overdue disputes |
+| `CORS_ORIGINS` | Origins allowed to call the API |
+
+## API
+
+| Method | Path | |
+| --- | --- | --- |
+| `POST` | `/api/v1/transfers` | Post a transfer. Needs an `Idempotency-Key` header. |
+| `GET` | `/api/v1/accounts` | Balances |
+| `GET` | `/api/v1/transactions` | Recent transactions |
+| `GET` | `/api/v1/ledger/invariants` | Run the six checks |
+| `GET` | `/api/v1/disputes`, `/api/v1/disputes/{id}` | List or read disputes |
+| `POST` | `/api/v1/disputes/{id}/request-evidence`, `/submit-evidence`, `/resolve` | Move a dispute along |
+| `GET` | `/api/v1/fraud/alerts` | Alerts raised by the worker |
+| `GET`, `POST` | `/api/v1/chaos/config` | Read or change injected latency and retry rates |
+| `POST` | `/api/v1/chaos/burst` | Fire a burst of concurrent transfers |
+| `WS` | `/ws/metrics` | The live feed the console listens to |
+
+## AWS
+
+[`infra/terraform/`](infra/terraform) describes the setup I'd use: the console in a private S3 bucket behind CloudFront, the API and worker on ECS Fargate behind a load balancer, encrypted RDS PostgreSQL in private subnets, SQS with a dead-letter queue in place of Redis Streams, and CloudWatch logs and alarms.
 
 ```bash
 cd infra/terraform
@@ -119,24 +160,17 @@ terraform init
 terraform plan -var-file=your.tfvars
 ```
 
-The Terraform validates but isn't deployed publicly, so there's no live demo yet.
+It passes `terraform validate`, but I haven't applied it, so there's no live demo.
 
-## Layout
+## What I'd fix next
 
-```text
-backend/app/ledger/     postings, lock ordering, idempotency, invariant queries
-backend/app/outbox/     SKIP LOCKED relay
-backend/app/fraud/      sliding-window rules and idempotent consumer
-backend/app/disputes/   state machine and escrow postings
-backend/app/chaos/      fault injection for the stress panel
-frontend/               React console behind Nginx
-infra/terraform/        AWS modules
-docs/                   architecture notes and invariant checks
-```
+ZeroSheet is a working local system built to explore correctness under concurrency. It isn't something to put real money through, and these are the gaps I know about:
 
-## Status
-
-A working local system with tests and benchmarks, built to explore how payment ledgers stay correct under concurrency. It has no authentication and uses seeded demo accounts, so it isn't meant to hold real money.
+- There's no authentication. Anyone who can reach the API can move money between the demo accounts.
+- `processed_events` is keyed on the event ID alone. That's fine with one consumer, but a second consumer of the same events would see them as already handled. It should be keyed on the event and the consumer together.
+- The relay retries a failing event on every poll, with no backoff and no limit. On AWS the SQS dead-letter queue catches poison messages after they're published, but locally a broken event would be retried forever.
+- The invariant checks scan whole tables. That's instant with demo data and would need to become incremental with real volume.
+- Chaos settings live in memory in the API process, so they reset on restart and wouldn't be shared between replicas.
 
 ## License
 
